@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
 from nomad_plugin_tests.git import (
+    checkout_release_branch,
     checkout_tag,
     clone_and_checkout,
     get_git_url,
@@ -195,3 +196,50 @@ def test_clone_and_checkout_dev_version(monkeypatch):
     assert result is True
     assert mock_run_command.call_count == 1  # Only clone
     package_logger.warning.assert_called()  # warning should be called.
+
+
+def test_clone_and_checkout_falls_back_to_release_branch(monkeypatch):
+    """A version that is being released has no tag yet, only release/X.Y.Z."""
+    package = MagicMock()
+    package.github_url = "https://gitlab.mpcdf.mpg.de/nomad-lab/nomad-gui.git"
+    package.commit_hash = None
+    package.version = "2.0.2"
+    package.name = "nomad_gui"
+    package_logger = MagicMock()
+
+    mock_run_command = MagicMock(return_value=True)
+    monkeypatch.setattr("nomad_plugin_tests.git.run_command", mock_run_command)
+    monkeypatch.setattr("nomad_plugin_tests.git.checkout_tag", MagicMock(return_value=False))
+
+    assert clone_and_checkout(package, "/tmp/test_repo", package_logger) is True
+    mock_run_command.assert_any_call(
+        ["git", "fetch", "--depth", "1", "origin", "release/2.0.2"],
+        cwd="/tmp/test_repo",
+        package_logger=package_logger,
+    )
+    mock_run_command.assert_any_call(
+        ["git", "checkout", "-B", "release-2.0.2", "FETCH_HEAD"],
+        cwd="/tmp/test_repo",
+        package_logger=package_logger,
+    )
+
+
+def test_clone_and_checkout_fails_without_tag_or_release_branch(monkeypatch):
+    package = MagicMock()
+    package.github_url = "https://github.com/test/repo.git"
+    package.commit_hash = None
+    package.version = "1.2.3"
+    package.name = "test_package"
+    package_logger = MagicMock()
+
+    # clone and fetch --tags succeed, fetching release/1.2.3 fails
+    mock_run_command = MagicMock(side_effect=[True, True, False])
+    monkeypatch.setattr("nomad_plugin_tests.git.run_command", mock_run_command)
+    monkeypatch.setattr("nomad_plugin_tests.git.checkout_tag", MagicMock(return_value=False))
+
+    assert clone_and_checkout(package, "/tmp/test_repo", package_logger) is False
+
+
+def test_checkout_release_branch_failure(monkeypatch):
+    monkeypatch.setattr("nomad_plugin_tests.git.run_command", MagicMock(return_value=False))
+    assert checkout_release_branch("/tmp/test_repo", "1.2.3", MagicMock()) is False

@@ -88,6 +88,27 @@ def checkout_tag(repo_path: str, tag_name: str, package_logger) -> bool:
         return False
 
 
+def checkout_release_branch(repo_path: str, version: str, package_logger) -> bool:
+    """Checks out the ``release/<version>`` branch, if the remote has one.
+
+    Fallback for a version that is being released but not tagged yet: a synchronized
+    release tests the release candidate of a plugin (e.g. nomad-gui 2.0.2 from the
+    GitLab registry) before any repository is tagged.
+    """
+    branch = f"release/{version}"
+    fetch_command = ["git", "fetch", "--depth", "1", "origin", branch]
+    checkout_command = ["git", "checkout", "-B", f"release-{version}", "FETCH_HEAD"]
+    if run_command(
+        fetch_command, cwd=repo_path, package_logger=package_logger
+    ) and run_command(checkout_command, cwd=repo_path, package_logger=package_logger):
+        package_logger.warning(
+            f"No tag for version '{version}'; testing the '{branch}' branch instead."
+        )
+        return True
+    package_logger.error(f"Failed to check out branch '{branch}'.")
+    return False
+
+
 def clone_and_checkout(package: "PluginPackage", temp_dir: str, package_logger) -> bool:
     """
     Clones a Git repository, fetches all branches, and checks out a specific commit hash or tag based on package configuration.
@@ -148,6 +169,11 @@ def clone_and_checkout(package: "PluginPackage", temp_dir: str, package_logger) 
                     temp_dir, tag_name_no_v, package_logger
                 ):
                     checkout_successful = True
+            # Not tagged yet: a release in progress has a release/X.Y.Z branch
+            if not checkout_successful and checkout_release_branch(
+                temp_dir, version_tag, package_logger
+            ):
+                checkout_successful = True
         elif package.version and ".dev" in package.version:
             package_logger.warning(
                 f"Skipping checkout for dev version '{package.version}' for '{package.name}'."
